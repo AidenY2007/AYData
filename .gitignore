@@ -12,6 +12,14 @@ dist
 dist-ssr
 *.local
 
+# Env / secrets
+.env
+.env.*
+!.env.example
+contracts/.env
+contracts/artifacts
+contracts/cache
+
 # Editor directories and files
 .vscode/*
 !.vscode/extensions.json

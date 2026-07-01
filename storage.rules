@@ -1,0 +1,41 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
+    // /pending-fragments/{fileId}/fragment-{0..15}.bin
+    match /pending-fragments/{fileId}/{fragmentFile} {
+      function fileDoc() {
+        return firestore.get(/databases/(default)/documents/files/$(fileId)).data;
+      }
+
+      function fragmentIndex() {
+        // "fragment-7.bin" -> ["fragment", "7.bin"] -> "7.bin" -> ["7", "bin"] -> "7"
+        return int(fragmentFile.split('-')[1].split('.')[0]);
+      }
+
+      function ownsGroup() {
+        let group = int(fragmentIndex() / 4);
+        return fileDoc().groupOwners[group] == request.auth.uid;
+      }
+
+      allow read: if isAdmin() || (isSignedIn() && ownsGroup());
+      // any signed-in client may create a fragment while uploading their
+      // own file (fileId ownership is enforced by the corresponding
+      // Firestore /files/{fileId} doc's create rule, written in the same flow)
+      allow create: if isSignedIn();
+      allow update, delete: if isAdmin();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

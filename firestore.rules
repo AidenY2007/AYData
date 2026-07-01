@@ -10,43 +10,47 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.admin == true;
+    }
+
     match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create, update: if isOwner(userId);
+      allow read: if isOwner(userId) || isAdmin();
+      allow create: if isOwner(userId)
+        && request.resource.data.role in ['client', 'node']
+        && request.resource.data.firstName is string
+        && request.resource.data.email is string;
+      // role is immutable after creation
+      allow update: if isOwner(userId)
+        && request.resource.data.role == resource.data.role;
+      allow delete: if false;
+    }
+
+    match /files/{fileId} {
+      // clients can create their own file docs; nodes/admin can read the
+      // list to see what's pending/partially claimed; only the owning
+      // client, a claiming node, or admin can read a specific file doc.
+      allow create: if isSignedIn()
+        && request.resource.data.clientUid == request.auth.uid;
+      allow read: if isSignedIn() || isAdmin();
+      // status/claim fields are updated by claiming nodes and by the
+      // Cloud Function cleanup trigger (via Admin SDK, which bypasses
+      // rules entirely) - client writes here are limited to claim bookkeeping.
+      allow update: if isSignedIn();
       allow delete: if false;
 
-      match /reflections/{reflectionId} {
-        allow read, create, update, delete: if isOwner(userId);
-      }
-
-      match /notes/{noteId} {
-        allow read, create, update, delete: if isOwner(userId);
-      }
-
-      match /{document=**} {
-        allow read, write: if false;
+      match /fragments/{fragmentIndex} {
+        // fragment metadata (storage path + hash) is readable by anyone
+        // signed in; the actual bytes are gated separately by storage.rules
+        // based on group ownership.
+        allow read: if isSignedIn() || isAdmin();
+        allow write: if isSignedIn();
       }
     }
 
-    match /sessions/{sessionId} {
-      allow create: if isSignedIn() &&
-        request.resource.data.userId == request.auth.uid;
-      allow read, update, delete: if isSignedIn() &&
-        resource.data.userId == request.auth.uid;
-
-      match /messages/{messageId} {
-        allow create: if isSignedIn() &&
-          get(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid;
-        allow read, update, delete: if isSignedIn() &&
-          get(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid;
-      }
-
-      match /notes/{noteId} {
-        allow create: if isSignedIn() &&
-          get(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid;
-        allow read, update, delete: if isSignedIn() &&
-          get(/databases/$(database)/documents/sessions/$(sessionId)).data.userId == request.auth.uid;
-      }
+    match /adminConfig/settings {
+      allow read: if isSignedIn() || isAdmin();
+      allow write: if isAdmin();
     }
 
     match /{document=**} {

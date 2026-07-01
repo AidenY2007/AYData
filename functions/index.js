@@ -1,32 +1,68 @@
-/**
- * Import function triggers from their respective submodules:
- *
- * const {onCall} = require("firebase-functions/v2/https");
- * const {onDocumentWritten} = require("firebase-functions/v2/firestore");
- *
- * See a full list of supported triggers at https://firebase.google.com/docs/functions
- */
-
 const {setGlobalOptions} = require("firebase-functions");
-const {onRequest} = require("firebase-functions/https");
+const {onCall, HttpsError} = require("firebase-functions/v2/https");
+const {onDocumentUpdated} = require("firebase-functions/v2/firestore");
+const {defineSecret} = require("firebase-functions/params");
 const logger = require("firebase-functions/logger");
+const admin = require("firebase-admin");
 
-// For cost control, you can set the maximum number of containers that can be
-// running at the same time. This helps mitigate the impact of unexpected
-// traffic spikes by instead downgrading performance. This limit is a
-// per-function limit. You can override the limit for each function using the
-// `maxInstances` option in the function's options, e.g.
-// `onRequest({ maxInstances: 5 }, (req, res) => { ... })`.
-// NOTE: setGlobalOptions does not apply to functions using the v1 API. V1
-// functions should each use functions.runWith({ maxInstances: 10 }) instead.
-// In the v1 API, each function can only serve one request per container, so
-// this will be the maximum concurrent request count.
-setGlobalOptions({ maxInstances: 10 });
+admin.initializeApp();
 
-// Create and deploy your first functions
-// https://firebase.google.com/docs/functions/get-started
+setGlobalOptions({maxInstances: 10});
 
-// exports.helloWorld = onRequest((request, response) => {
-//   logger.info("Hello logs!", {structuredData: true});
-//   response.send("Hello from Firebase!");
-// });
+const ADMIN_CODE = defineSecret("ADMIN_CODE");
+
+/**
+ * Callable function used by the unlinked /admin route. The caller must
+ * already be signed in (anonymously is fine) and submits a secret code;
+ * on success we set an `admin: true` custom claim on their auth user so
+ * Firestore/Storage rules can gate on request.auth.token.admin.
+ */
+exports.checkAdminCode = onCall({secrets: [ADMIN_CODE]}, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError(
+        "unauthenticated", "Must be signed in to submit an admin code.",
+    );
+  }
+
+  const submittedCode = request.data?.code;
+  if (typeof submittedCode !== "string" || submittedCode.length === 0) {
+    throw new HttpsError("invalid-argument", "Missing admin code.");
+  }
+
+  if (submittedCode !== ADMIN_CODE.value()) {
+    throw new HttpsError("permission-denied", "Incorrect admin code.");
+  }
+
+  await admin.auth().setCustomUserClaims(request.auth.uid, {admin: true});
+  logger.info("Admin claim granted", {uid: request.auth.uid});
+
+  return {ok: true};
+});
+
+/**
+ * Fires when a /files/{fileId} doc's groupsClaimed reaches 4 (i.e. all 16
+ * fragments have been claimed by 4 distinct nodes). Deletes the file's
+ * pending fragment blobs from Storage since nodes are now individually
+ * responsible for their own claimed fragments/proofs.
+ */
+exports.onFileFullyClaimed = onDocumentUpdated(
+    "files/{fileId}",
+    async (event) => {
+      const before = event.data.before.data();
+      const after = event.data.after.data();
+
+      if (before.groupsClaimed === after.groupsClaimed) return;
+      if (after.groupsClaimed !== 4 || after.status === "fully_claimed") return;
+
+      const fileId = event.params.fileId;
+      const bucket = admin.storage().bucket();
+
+      await bucket.deleteFiles({prefix: `pending-fragments/${fileId}/`});
+      logger.info("Deleted pending fragments after full claim", {fileId});
+
+      await event.data.after.ref.update({
+        status: "fully_claimed",
+        fullyClaimedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+    },
+);

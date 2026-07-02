@@ -2,7 +2,7 @@ const { expect } = require("chai");
 const { ethers } = require("hardhat");
 const { buildFragmentTree, getProofForIndex } = require("./helpers/merkle");
 
-const SIGNUP_COLLATERAL = ethers.parseEther("0.02");
+const SIGNUP_COLLATERAL = ethers.parseEther("0.2");
 const CLIENT_FILE_FEE = ethers.parseEther("2");
 const ADMIN_CUT = ethers.parseEther("0.2");
 const AWARD_AMOUNT = ethers.parseEther("0.1");
@@ -140,7 +140,7 @@ describe("AYDataEngine", function () {
 
     it("reverts for out-of-range fragment index", async function () {
       const { engine } = await deployFixture();
-      await expect(engine.setFragmentToVerify(16)).to.be.revertedWith("invalid fragment index");
+      await expect(engine.setFragmentToVerify(4)).to.be.revertedWith("invalid fragment index");
     });
   });
 
@@ -166,26 +166,45 @@ describe("AYDataEngine", function () {
       return { ...fixture, fileBuffer, fragmentHashes, tree, nodes };
     }
 
-    it("verifies a correct proof and rejects a tampered one", async function () {
+    it("verifies a correct proof using the caller's own group-relative global index", async function () {
       const { engine, fragmentHashes, tree, nodes } = await fullyClaimedFileFixture();
-      await engine.setFragmentToVerify(0); // group 0 => node1
+      // nodes[0] owns group 0 (global fragments 0-3); local slot 1 => global index 1
+      await engine.setFragmentToVerify(1);
 
-      const proof = getProofForIndex(tree, 0);
-      await expect(engine.connect(nodes[0]).submitProof(0, fragmentHashes[0], proof))
+      const proof = getProofForIndex(tree, 1);
+      await expect(engine.connect(nodes[0]).submitProof(0, fragmentHashes[1], proof))
         .to.emit(engine, "ProofSubmitted")
         .withArgs(1, nodes[0].address, 0, true);
 
       expect(await engine.verifiedCorrectThisRound(1, nodes[0].address, 0)).to.equal(true);
     });
 
-    it("rejects submission from a node that doesn't own the current fragment group", async function () {
+    it("lets every node storing the file submit for the same local slot, each against their own global fragment", async function () {
       const { engine, fragmentHashes, tree, nodes } = await fullyClaimedFileFixture();
-      await engine.setFragmentToVerify(0); // group 0 => node1, not node2
+      await engine.setFragmentToVerify(2); // local slot 2
+
+      // nodes[0] owns group 0 -> global 2; nodes[1] owns group 1 -> global 6
+      const proof0 = getProofForIndex(tree, 2)
+      const proof1 = getProofForIndex(tree, 6)
+
+      await expect(engine.connect(nodes[0]).submitProof(0, fragmentHashes[2], proof0))
+        .to.emit(engine, "ProofSubmitted")
+        .withArgs(1, nodes[0].address, 0, true)
+      await expect(engine.connect(nodes[1]).submitProof(0, fragmentHashes[6], proof1))
+        .to.emit(engine, "ProofSubmitted")
+        .withArgs(1, nodes[1].address, 0, true)
+    });
+
+    it("reverts if the submitting node does not store this file at all", async function () {
+      const { engine, token, fragmentHashes, tree, stranger } = await fullyClaimedFileFixture();
+      await engine.setFragmentToVerify(0);
+      await registerNode(engine, stranger);
+      await token.connect(stranger).approve(await engine.getAddress(), ethers.MaxUint256);
 
       const proof = getProofForIndex(tree, 0);
       await expect(
-        engine.connect(nodes[1]).submitProof(0, fragmentHashes[0], proof)
-      ).to.be.revertedWith("not the owner of this fragment group");
+        engine.connect(stranger).submitProof(0, fragmentHashes[0], proof)
+      ).to.be.revertedWith("node does not store this file");
     });
 
     it("rejects double submission in the same round", async function () {
@@ -200,12 +219,12 @@ describe("AYDataEngine", function () {
 
     it("awards correct submitters and slashes missing/incorrect ones, updating reliability", async function () {
       const { engine, token, fragmentHashes, tree, nodes } = await fullyClaimedFileFixture();
-      await engine.setFragmentToVerify(0); // group 0 => nodes[0]
+      await engine.setFragmentToVerify(0); // local slot 0
 
-      const proof = getProofForIndex(tree, 0);
-      await engine.connect(nodes[0]).submitProof(0, fragmentHashes[0], proof);
-      // nodes[1..3] don't own group 0, so they can't submit for this file at all this round —
-      // they should simply be marked missing/slashed for this file when verify() runs.
+      // nodes[0] (group 0) submits correctly against global index 0
+      const proof0 = getProofForIndex(tree, 0);
+      await engine.connect(nodes[0]).submitProof(0, fragmentHashes[0], proof0);
+      // nodes[1..3] never submit this round -> missing, should be slashed when verify() runs.
 
       const node0BalanceBefore = await token.balanceOf(nodes[0].address);
       const node1BalanceBefore = await token.balanceOf(nodes[1].address);
@@ -213,8 +232,8 @@ describe("AYDataEngine", function () {
       await expect(engine.verify()).to.emit(engine, "RoundVerified");
 
       expect(await token.balanceOf(nodes[0].address)).to.equal(node0BalanceBefore + AWARD_AMOUNT);
-      // node1's balance (0.02 AYD from signup) is less than SLASH_AMOUNT (0.1),
-      // so the slash floors at their current balance rather than going negative.
+      // slash floors at the node's current balance rather than going negative
+      // (exercised explicitly by the dedicated flooring test below).
       const expectedSlash = node1BalanceBefore < SLASH_AMOUNT ? node1BalanceBefore : SLASH_AMOUNT;
       expect(await token.balanceOf(nodes[1].address)).to.equal(node1BalanceBefore - expectedSlash);
 
@@ -258,7 +277,7 @@ describe("AYDataEngine", function () {
         await engine.connect(node).claimGroup(0);
       }
 
-      await engine.setFragmentToVerify(5); // group 1 => nodes[1]
+      await engine.setFragmentToVerify(1); // local slot 1; nodes[1] owns group 1 -> global index 5
 
       const proof = getProofForIndex(tree, 5);
       await engine.connect(nodes[1]).submitProof(0, fragmentHashes[5], proof);
@@ -271,6 +290,160 @@ describe("AYDataEngine", function () {
       expect(success0).to.equal(0);
 
       expect(await engine.totalGbStoredBytes()).to.equal(fileBuffer.length);
+    });
+  });
+
+  describe("admin controls", function () {
+    it("withdrawETH sends contract ETH to any address, onlyOwner", async function () {
+      const { engine, admin, node1, stranger } = await deployFixture();
+      await registerNode(engine, node1); // funds the contract with SIGNUP_COLLATERAL ETH
+
+      const strangerBalanceBefore = await ethers.provider.getBalance(stranger.address);
+      await expect(
+        engine.connect(admin).withdrawETH(stranger.address, SIGNUP_COLLATERAL)
+      )
+        .to.emit(engine, "ETHWithdrawn")
+        .withArgs(stranger.address, SIGNUP_COLLATERAL);
+      expect(await ethers.provider.getBalance(stranger.address)).to.equal(
+        strangerBalanceBefore + SIGNUP_COLLATERAL
+      );
+
+      await expect(
+        engine.connect(node1).withdrawETH(stranger.address, 1)
+      ).to.be.reverted;
+    });
+
+    it("withdrawETH reverts if amount exceeds contract balance", async function () {
+      const { engine, admin, stranger } = await deployFixture();
+      await expect(
+        engine.connect(admin).withdrawETH(stranger.address, ethers.parseEther("1"))
+      ).to.be.revertedWith("insufficient contract ETH balance");
+    });
+
+    it("withdrawAYD sends contract AYD to any address, onlyOwner", async function () {
+      const { engine, token, admin, stranger } = await deployFixture();
+      await expect(engine.connect(admin).withdrawAYD(stranger.address, AWARD_AMOUNT))
+        .to.emit(engine, "AYDWithdrawn")
+        .withArgs(stranger.address, AWARD_AMOUNT);
+      expect(await token.balanceOf(stranger.address)).to.equal(AWARD_AMOUNT);
+
+      await expect(engine.connect(stranger).withdrawAYD(stranger.address, 1)).to.be.reverted;
+    });
+
+    it("resetTotalGbStored zeroes the stat, onlyOwner", async function () {
+      const { engine, admin, client, stranger } = await deployFixture();
+      const merkleRoot = ethers.keccak256(ethers.toUtf8Bytes("root"));
+      await engine.connect(client).uploadFile(1000, merkleRoot, { value: CLIENT_FILE_FEE });
+      expect(await engine.totalGbStoredBytes()).to.equal(1000);
+
+      await expect(engine.connect(stranger).resetTotalGbStored()).to.be.reverted;
+
+      await expect(engine.connect(admin).resetTotalGbStored()).to.emit(
+        engine,
+        "TotalGbStoredReset"
+      );
+      expect(await engine.totalGbStoredBytes()).to.equal(0);
+    });
+
+    it("getAllNodes returns every registered node", async function () {
+      const { engine, node1, node2 } = await deployFixture();
+      await registerNode(engine, node1);
+      await registerNode(engine, node2);
+      const all = await engine.getAllNodes();
+      expect(all).to.deep.equal([node1.address, node2.address]);
+    });
+  });
+
+  describe("adjustable economic parameters", function () {
+    it("defaults match the deployed values", async function () {
+      const { engine } = await deployFixture();
+      expect(await engine.signupCollateral()).to.equal(SIGNUP_COLLATERAL);
+      expect(await engine.clientFileFee()).to.equal(CLIENT_FILE_FEE);
+      expect(await engine.awardAmount()).to.equal(AWARD_AMOUNT);
+    });
+
+    it("setSignupCollateral updates the value used by registerNode, onlyOwner", async function () {
+      const { engine, admin, node1, stranger } = await deployFixture();
+      await expect(engine.connect(stranger).setSignupCollateral(ethers.parseEther("0.5"))).to.be
+        .reverted;
+
+      await expect(engine.connect(admin).setSignupCollateral(ethers.parseEther("0.5")))
+        .to.emit(engine, "SignupCollateralUpdated")
+        .withArgs(ethers.parseEther("0.5"));
+      expect(await engine.signupCollateral()).to.equal(ethers.parseEther("0.5"));
+
+      // old collateral amount now rejected, new amount required
+      await expect(
+        engine.connect(node1).registerNode({ value: SIGNUP_COLLATERAL })
+      ).to.be.revertedWith("incorrect collateral");
+      await engine.connect(node1).registerNode({ value: ethers.parseEther("0.5") });
+      expect(await engine.isRegisteredNode(node1.address)).to.equal(true);
+    });
+
+    it("setSignupCollateral reverts for zero", async function () {
+      const { engine, admin } = await deployFixture();
+      await expect(engine.connect(admin).setSignupCollateral(0)).to.be.revertedWith(
+        "must be > 0"
+      );
+    });
+
+    it("setClientFileFee updates the value used by uploadFile, onlyOwner", async function () {
+      const { engine, admin, client, stranger } = await deployFixture();
+      const newFee = ethers.parseEther("5");
+      await expect(engine.connect(stranger).setClientFileFee(newFee)).to.be.reverted;
+
+      await expect(engine.connect(admin).setClientFileFee(newFee))
+        .to.emit(engine, "ClientFileFeeUpdated")
+        .withArgs(newFee);
+      expect(await engine.clientFileFee()).to.equal(newFee);
+
+      const merkleRoot = ethers.keccak256(ethers.toUtf8Bytes("root"));
+      await expect(
+        engine.connect(client).uploadFile(1000, merkleRoot, { value: CLIENT_FILE_FEE })
+      ).to.be.revertedWith("incorrect file fee");
+      await engine.connect(client).uploadFile(1000, merkleRoot, { value: newFee });
+    });
+
+    it("setClientFileFee reverts below the fixed admin cut", async function () {
+      const { engine, admin } = await deployFixture();
+      await expect(
+        engine.connect(admin).setClientFileFee(ethers.parseEther("0.1"))
+      ).to.be.revertedWith("fee must cover the fixed admin cut");
+    });
+
+    it("setAwardAmount updates the amount paid out by verify(), onlyOwner", async function () {
+      const { engine, token, admin, client, node1, node2, node3, node4, stranger } =
+        await deployFixture();
+      const newAward = ethers.parseEther("0.25");
+      await expect(engine.connect(stranger).setAwardAmount(newAward)).to.be.reverted;
+      await expect(engine.connect(admin).setAwardAmount(newAward))
+        .to.emit(engine, "AwardAmountUpdated")
+        .withArgs(newAward);
+      expect(await engine.awardAmount()).to.equal(newAward);
+
+      const fileBuffer = Buffer.from("C".repeat(1600), "utf8");
+      const { fragmentHashes, tree } = buildFragmentTree(fileBuffer, 16);
+      await engine.connect(client).uploadFile(fileBuffer.length, tree.root, { value: CLIENT_FILE_FEE });
+
+      const nodes = [node1, node2, node3, node4];
+      for (const node of nodes) {
+        await engine.connect(node).registerNode({ value: SIGNUP_COLLATERAL });
+        await token.connect(node).approve(await engine.getAddress(), ethers.MaxUint256);
+        await engine.connect(node).claimGroup(0);
+      }
+
+      await engine.setFragmentToVerify(0);
+      const proof = getProofForIndex(tree, 0);
+      await engine.connect(node1).submitProof(0, fragmentHashes[0], proof);
+
+      const balanceBefore = await token.balanceOf(node1.address);
+      await engine.verify();
+      expect(await token.balanceOf(node1.address)).to.equal(balanceBefore + newAward);
+    });
+
+    it("setAwardAmount reverts for zero", async function () {
+      const { engine, admin } = await deployFixture();
+      await expect(engine.connect(admin).setAwardAmount(0)).to.be.revertedWith("must be > 0");
     });
   });
 });

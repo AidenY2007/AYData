@@ -58,21 +58,38 @@ export default function RoundControl() {
     }
   }
 
+  async function handleResetGb() {
+    setError(null)
+    setMessage(null)
+    setBusy(true)
+    try {
+      const engine = getEngineContract(await getSigner())
+      const tx = await engine.resetTotalGbStored()
+      await tx.wait()
+      setMessage('Total GB stored reset to 0.')
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   return (
     <div className="flex flex-col gap-6">
       <Card>
         <h2 className="mb-1 text-lg font-medium">Current round</h2>
         <p className="mb-4 text-sm text-text-muted">
-          Round #{roundId ?? '—'} — auditing fragment {fragmentToVerify ?? '—'}
+          Round #{roundId ?? '—'} — auditing each node's local fragment slot{' '}
+          {fragmentToVerify ?? '—'}
         </p>
 
         <form onSubmit={handleSetFragment} className="flex items-end gap-3">
           <Input
             id="fragment"
-            label="Set fragment to verify (0-15)"
+            label="Set fragment slot to verify (0-3)"
             type="number"
             min={0}
-            max={15}
+            max={3}
             value={nextFragment}
             onChange={(e) => setNextFragment(e.target.value)}
             className="w-40"
@@ -81,6 +98,10 @@ export default function RoundControl() {
             {busy ? 'Submitting…' : 'Start new round'}
           </Button>
         </form>
+        <p className="mt-2 text-xs text-text-muted">
+          Every node stores 4 fragments; this picks which of their 4 (0-3) all nodes must
+          prove this round — not a global 0-15 fragment index.
+        </p>
       </Card>
 
       <Card>
@@ -91,6 +112,16 @@ export default function RoundControl() {
         </p>
         <Button onClick={handleVerify} disabled={!isConnected || busy} variant="danger">
           {busy ? 'Verifying…' : 'Verify round'}
+        </Button>
+      </Card>
+
+      <Card>
+        <h2 className="mb-1 text-lg font-medium">Homepage stat</h2>
+        <p className="mb-4 text-sm text-text-muted">
+          Resets the "Total Data Stored" counter shown on the homepage back to 0.
+        </p>
+        <Button onClick={handleResetGb} disabled={!isConnected || busy} variant="danger">
+          {busy ? 'Resetting…' : 'Reset total GB stored to 0'}
         </Button>
       </Card>
 

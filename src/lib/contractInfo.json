@@ -2,7 +2,7 @@
   "network": "sepolia",
   "chainId": 11155111,
   "AYDToken": {
-    "address": "0x6f6AF74B8a960AE8a667329a055048DB6D995ac5",
+    "address": "0x8f4171829d20E81b558bD6A895301f4F1972F962",
     "abi": [
       {
         "inputs": [
@@ -339,7 +339,7 @@
     ]
   },
   "AYDataEngine": {
-    "address": "0xb424f2f4E5eC5671754f283517Ae1AbCC5915Ef3",
+    "address": "0x4da008F9d43e79eb6b72EFBA55bF9EDDc88E750B",
     "abi": [
       {
         "inputs": [
@@ -378,6 +378,70 @@
         ],
         "name": "OwnableUnauthorizedAccount",
         "type": "error"
+      },
+      {
+        "anonymous": false,
+        "inputs": [
+          {
+            "indexed": true,
+            "internalType": "address",
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "indexed": false,
+            "internalType": "uint256",
+            "name": "amount",
+            "type": "uint256"
+          }
+        ],
+        "name": "AYDWithdrawn",
+        "type": "event"
+      },
+      {
+        "anonymous": false,
+        "inputs": [
+          {
+            "indexed": false,
+            "internalType": "uint256",
+            "name": "newValue",
+            "type": "uint256"
+          }
+        ],
+        "name": "AwardAmountUpdated",
+        "type": "event"
+      },
+      {
+        "anonymous": false,
+        "inputs": [
+          {
+            "indexed": false,
+            "internalType": "uint256",
+            "name": "newValue",
+            "type": "uint256"
+          }
+        ],
+        "name": "ClientFileFeeUpdated",
+        "type": "event"
+      },
+      {
+        "anonymous": false,
+        "inputs": [
+          {
+            "indexed": true,
+            "internalType": "address",
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "indexed": false,
+            "internalType": "uint256",
+            "name": "amount",
+            "type": "uint256"
+          }
+        ],
+        "name": "ETHWithdrawn",
+        "type": "event"
       },
       {
         "anonymous": false,
@@ -596,6 +660,19 @@
         "anonymous": false,
         "inputs": [
           {
+            "indexed": false,
+            "internalType": "uint256",
+            "name": "newValue",
+            "type": "uint256"
+          }
+        ],
+        "name": "SignupCollateralUpdated",
+        "type": "event"
+      },
+      {
+        "anonymous": false,
+        "inputs": [
+          {
             "indexed": true,
             "internalType": "address",
             "name": "node",
@@ -618,34 +695,14 @@
         "type": "event"
       },
       {
+        "anonymous": false,
+        "inputs": [],
+        "name": "TotalGbStoredReset",
+        "type": "event"
+      },
+      {
         "inputs": [],
         "name": "ADMIN_CUT",
-        "outputs": [
-          {
-            "internalType": "uint256",
-            "name": "",
-            "type": "uint256"
-          }
-        ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "AWARD_AMOUNT",
-        "outputs": [
-          {
-            "internalType": "uint256",
-            "name": "",
-            "type": "uint256"
-          }
-        ],
-        "stateMutability": "view",
-        "type": "function"
-      },
-      {
-        "inputs": [],
-        "name": "CLIENT_FILE_FEE",
         "outputs": [
           {
             "internalType": "uint256",
@@ -671,7 +728,7 @@
       },
       {
         "inputs": [],
-        "name": "GROUPS_PER_FILE",
+        "name": "FRAGMENTS_PER_GROUP",
         "outputs": [
           {
             "internalType": "uint8",
@@ -684,12 +741,12 @@
       },
       {
         "inputs": [],
-        "name": "SIGNUP_COLLATERAL",
+        "name": "GROUPS_PER_FILE",
         "outputs": [
           {
-            "internalType": "uint256",
+            "internalType": "uint8",
             "name": "",
-            "type": "uint256"
+            "type": "uint8"
           }
         ],
         "stateMutability": "view",
@@ -742,6 +799,19 @@
       },
       {
         "inputs": [],
+        "name": "awardAmount",
+        "outputs": [
+          {
+            "internalType": "uint256",
+            "name": "",
+            "type": "uint256"
+          }
+        ],
+        "stateMutability": "view",
+        "type": "function"
+      },
+      {
+        "inputs": [],
         "name": "aydToken",
         "outputs": [
           {
@@ -770,6 +840,19 @@
           }
         ],
         "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [],
+        "name": "clientFileFee",
+        "outputs": [
+          {
+            "internalType": "uint256",
+            "name": "",
+            "type": "uint256"
+          }
+        ],
+        "stateMutability": "view",
         "type": "function"
       },
       {
@@ -837,6 +920,19 @@
             "internalType": "uint8",
             "name": "",
             "type": "uint8"
+          }
+        ],
+        "stateMutability": "view",
+        "type": "function"
+      },
+      {
+        "inputs": [],
+        "name": "getAllNodes",
+        "outputs": [
+          {
+            "internalType": "address[]",
+            "name": "",
+            "type": "address[]"
           }
         ],
         "stateMutability": "view",
@@ -976,6 +1072,13 @@
       },
       {
         "inputs": [],
+        "name": "resetTotalGbStored",
+        "outputs": [],
+        "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [],
         "name": "roundId",
         "outputs": [
           {
@@ -990,6 +1093,32 @@
       {
         "inputs": [
           {
+            "internalType": "uint256",
+            "name": "newValue",
+            "type": "uint256"
+          }
+        ],
+        "name": "setAwardAmount",
+        "outputs": [],
+        "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [
+          {
+            "internalType": "uint256",
+            "name": "newValue",
+            "type": "uint256"
+          }
+        ],
+        "name": "setClientFileFee",
+        "outputs": [],
+        "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [
+          {
             "internalType": "uint8",
             "name": "fragmentIndex",
             "type": "uint8"
@@ -998,6 +1127,32 @@
         "name": "setFragmentToVerify",
         "outputs": [],
         "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [
+          {
+            "internalType": "uint256",
+            "name": "newValue",
+            "type": "uint256"
+          }
+        ],
+        "name": "setSignupCollateral",
+        "outputs": [],
+        "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [],
+        "name": "signupCollateral",
+        "outputs": [
+          {
+            "internalType": "uint256",
+            "name": "",
+            "type": "uint256"
+          }
+        ],
+        "stateMutability": "view",
         "type": "function"
       },
       {
@@ -1134,6 +1289,42 @@
       {
         "inputs": [],
         "name": "verify",
+        "outputs": [],
+        "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [
+          {
+            "internalType": "address",
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "internalType": "uint256",
+            "name": "amount",
+            "type": "uint256"
+          }
+        ],
+        "name": "withdrawAYD",
+        "outputs": [],
+        "stateMutability": "nonpayable",
+        "type": "function"
+      },
+      {
+        "inputs": [
+          {
+            "internalType": "address payable",
+            "name": "to",
+            "type": "address"
+          },
+          {
+            "internalType": "uint256",
+            "name": "amount",
+            "type": "uint256"
+          }
+        ],
+        "name": "withdrawETH",
         "outputs": [],
         "stateMutability": "nonpayable",
         "type": "function"

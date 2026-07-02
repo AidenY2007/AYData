@@ -2,13 +2,16 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
   createUserWithEmailAndPassword,
+  GoogleAuthProvider,
   signInWithEmailAndPassword,
+  signInWithPopup,
 } from 'firebase/auth'
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore'
+import { doc, getDoc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { auth, db } from '../lib/firebase.js'
 import Card from '../components/ui/Card.jsx'
 import Input from '../components/ui/Input.jsx'
 import Button from '../components/ui/Button.jsx'
+import googleLogo from '../assets/google.svg.png'
 
 export default function AuthForm({ role, title, description }) {
   const navigate = useNavigate()
@@ -37,6 +40,36 @@ export default function AuthForm({ role, title, description }) {
       } else {
         await signInWithEmailAndPassword(auth, email, password)
       }
+      navigate(`/${role}`)
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleGoogleSignIn() {
+    setError(null)
+    setSubmitting(true)
+    try {
+      const cred = await signInWithPopup(auth, new GoogleAuthProvider())
+      const userRef = doc(db, 'users', cred.user.uid)
+      const snap = await getDoc(userRef)
+
+      if (!snap.exists()) {
+        await setDoc(userRef, {
+          role,
+          firstName: cred.user.displayName?.split(' ')[0] || 'User',
+          email: cred.user.email,
+          createdAt: serverTimestamp(),
+          walletAddress: null,
+          registeredOnChain: false,
+        })
+      } else if (snap.data().role !== role) {
+        setError(`This Google account is already signed up as a ${snap.data().role}.`)
+        return
+      }
+
       navigate(`/${role}`)
     } catch (err) {
       setError(err.message)
@@ -106,6 +139,23 @@ export default function AuthForm({ role, title, description }) {
             {submitting ? 'Please wait…' : mode === 'signup' ? 'Create account' : 'Log in'}
           </Button>
         </form>
+
+        <div className="my-4 flex items-center gap-3">
+          <div className="h-px flex-1 bg-border" />
+          <span className="text-xs text-text-muted">or</span>
+          <div className="h-px flex-1 bg-border" />
+        </div>
+
+        <Button
+          type="button"
+          variant="secondary"
+          onClick={handleGoogleSignIn}
+          disabled={submitting}
+          className="w-full"
+        >
+          <img src={googleLogo} alt="" className="h-4 w-4" />
+          Continue with Google
+        </Button>
       </Card>
     </div>
   )

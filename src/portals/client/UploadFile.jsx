@@ -1,10 +1,10 @@
-import { useState } from 'react'
-import { parseEther } from 'ethers'
-import { addDoc, collection, doc, serverTimestamp, setDoc, updateDoc } from 'firebase/firestore'
+import { useEffect, useState } from 'react'
+import { formatEther, parseEther } from 'ethers'
+import { addDoc, collection, doc, serverTimestamp, setDoc } from 'firebase/firestore'
 import { ref, uploadBytes } from 'firebase/storage'
 import { db, storage } from '../../lib/firebase.js'
 import { fragmentFile } from '../../lib/merkle.js'
-import { getEngineContract } from '../../lib/contracts.js'
+import { getBrowserProvider, getEngineContract, getReadOnlyEngineContract } from '../../lib/contracts.js'
 import { useAuth } from '../../contexts/authContext.jsx'
 import { useWallet } from '../../contexts/walletContext.jsx'
 import Card from '../../components/ui/Card.jsx'
@@ -12,15 +12,17 @@ import Button from '../../components/ui/Button.jsx'
 import ProgressBar from '../../components/ui/ProgressBar.jsx'
 
 const MAX_UPLOAD_BYTES = 25 * 1024 * 1024 // 25MB
-const CLIENT_FILE_FEE = parseEther('2')
+const GAS_BUFFER = parseEther('0.01') // rough headroom for gas on top of the fee
 
-const STEPS = [
-  'Splitting file into 16 fragments',
-  'Building Merkle tree',
-  'Uploading fragments to storage',
-  'Recording file on-chain (2 ETH fee)',
-  'Done',
-]
+function stepsFor(feeLabel) {
+  return [
+    'Splitting file into 16 fragments',
+    'Building Merkle tree',
+    `Recording file on-chain (${feeLabel} ETH fee)`,
+    'Uploading fragments to storage',
+    'Done',
+  ]
+}
 
 export default function UploadFile({ onUploaded }) {
   const { user } = useAuth()
@@ -29,6 +31,23 @@ export default function UploadFile({ onUploaded }) {
   const [step, setStep] = useState(-1)
   const [error, setError] = useState(null)
   const [txHash, setTxHash] = useState(null)
+  const [clientFileFee, setClientFileFee] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    getReadOnlyEngineContract()
+      .clientFileFee()
+      .then((fee) => {
+        if (!cancelled) setClientFileFee(fee)
+      })
+      .catch(() => {})
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const feeLabel = clientFileFee !== null ? formatEther(clientFileFee) : '…'
+  const STEPS = stepsFor(feeLabel)
 
   function handleFileChange(e) {
     const f = e.target.files?.[0]
@@ -54,6 +73,25 @@ export default function UploadFile({ onUploaded }) {
     }
 
     setError(null)
+
+    // Always fetch the current fee fresh at submit time rather than trusting
+    // the value fetched on mount — admin can change it, and stale state
+    // would either overcharge/undercharge or cause "incorrect file fee".
+    const engineReadOnly = getReadOnlyEngineContract()
+    const fee = await engineReadOnly.clientFileFee()
+    setClientFileFee(fee)
+
+    const provider = getBrowserProvider()
+    const balance = await provider.getBalance(address)
+    if (balance < fee + GAS_BUFFER) {
+      setError(
+        `Insufficient balance: uploading costs ${formatEther(fee)} ETH plus gas, ` +
+          `but your wallet only has ${formatEther(balance)} ETH. Add more Sepolia testnet ETH ` +
+          `(e.g. from a faucet) and try again.`
+      )
+      return
+    }
+
     try {
       setStep(0)
       const { fragments, fragmentHashes, root, sizeBytes } = await fragmentFile(file)
@@ -61,10 +99,34 @@ export default function UploadFile({ onUploaded }) {
       setStep(1)
       // tree already built inside fragmentFile
 
+      // Record on-chain FIRST. Nothing gets written to Firebase unless this
+      // transaction actually confirms — if the user rejects it, it reverts,
+      // or the wallet errors out, we bail here with no Firestore/Storage
+      // side effects to clean up.
       setStep(2)
+      const signer = await getSigner()
+      const engine = getEngineContract(signer)
+      const tx = await engine.uploadFile(sizeBytes, root, { value: fee })
+      const receipt = await tx.wait()
+      setTxHash(receipt.hash)
+
+      let onChainFileId = null
+      for (const log of receipt.logs) {
+        try {
+          const parsed = engine.interface.parseLog(log)
+          if (parsed?.name === 'FileUploaded') {
+            onChainFileId = parsed.args.fileId.toString()
+            break
+          }
+        } catch {
+          // not this contract's event, ignore
+        }
+      }
+
+      setStep(3)
       const fileDocRef = await addDoc(collection(db, 'files'), {
         clientUid: user.uid,
-        onChainFileId: null,
+        onChainFileId,
         fileName: file.name,
         sizeBytes,
         merkleRoot: root,
@@ -87,28 +149,6 @@ export default function UploadFile({ onUploaded }) {
         })
       )
 
-      setStep(3)
-      const signer = await getSigner()
-      const engine = getEngineContract(signer)
-      const tx = await engine.uploadFile(sizeBytes, root, { value: CLIENT_FILE_FEE })
-      const receipt = await tx.wait()
-      setTxHash(receipt.hash)
-
-      let onChainFileId = null
-      for (const log of receipt.logs) {
-        try {
-          const parsed = engine.interface.parseLog(log)
-          if (parsed?.name === 'FileUploaded') {
-            onChainFileId = parsed.args.fileId.toString()
-            break
-          }
-        } catch {
-          // not this contract's event, ignore
-        }
-      }
-
-      await updateDoc(doc(db, 'files', fileId), { onChainFileId })
-
       setStep(4)
       onUploaded?.()
     } catch (err) {
@@ -122,7 +162,7 @@ export default function UploadFile({ onUploaded }) {
       <h2 className="mb-1 text-lg font-medium">Upload a file</h2>
       <p className="mb-4 text-sm text-text-muted">
         Files are split into 16 fragments client-side, hashed into a Merkle
-        tree, and recorded on-chain for a 2 Sepolia ETH fee.
+        tree, and recorded on-chain for a {feeLabel} Sepolia ETH fee.
       </p>
 
       {!isConnected && (

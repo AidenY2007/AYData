@@ -10,20 +10,36 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore'
-import { getBytes, ref } from 'firebase/storage'
+import { getBytes, ref, updateMetadata } from 'firebase/storage'
 import { db, storage } from '../../lib/firebase.js'
 import { buildTreeFromHashes, fragmentIndexesForGroup, getProofForIndex } from '../../lib/merkle.js'
 import { getEngineContract } from '../../lib/contracts.js'
+import { useAuth } from '../../contexts/authContext.jsx'
 import { useWallet } from '../../contexts/walletContext.jsx'
 import { downloadBlob, downloadJson } from '../../lib/download.js'
 import Card from '../../components/ui/Card.jsx'
 import Button from '../../components/ui/Button.jsx'
 import ProgressBar from '../../components/ui/ProgressBar.jsx'
 
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`Timed out after ${ms / 1000}s: ${label}`)), ms)
+    ),
+  ])
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 export default function AvailableFiles() {
+  const { user } = useAuth()
   const { address, getSigner } = useWallet()
   const [files, setFiles] = useState([])
   const [claimingId, setClaimingId] = useState(null)
+  const [claimStep, setClaimStep] = useState('')
   const [error, setError] = useState(null)
 
   useEffect(() => {
@@ -46,6 +62,7 @@ export default function AvailableFiles() {
     setError(null)
     setClaimingId(file.id)
     try {
+      setClaimStep('Waiting for on-chain confirmation…')
       const signer = await getSigner()
       const engine = getEngineContract(signer)
       const tx = await engine.claimGroup(file.onChainFileId)
@@ -65,6 +82,7 @@ export default function AvailableFiles() {
       }
       if (groupIndex === null) throw new Error('Could not determine claimed group')
 
+      setClaimStep('Fetching fragment metadata…')
       // fetch all 16 fragment hashes to rebuild the tree and compute proofs
       const fragDocs = await getDocs(collection(db, 'files', file.id, 'fragments'))
       const hashes = new Array(16)
@@ -77,9 +95,30 @@ export default function AvailableFiles() {
       const { tree } = buildTreeFromHashes(hashes)
 
       const myIndexes = fragmentIndexesForGroup(groupIndex)
+      let fragNum = 0
       for (const i of myIndexes) {
-        const bytes = await getBytes(ref(storage, paths[i]))
+        fragNum += 1
+        if (!paths[i] || !hashes[i]) {
+          throw new Error(`Missing fragment metadata for index ${i} — the file's fragment docs look incomplete.`)
+        }
+
+        setClaimStep(`Claiming access to fragment ${fragNum} of ${myIndexes.length}…`)
+        const fragmentRef = ref(storage, paths[i])
+        // Claim read access to this fragment by stamping our own Firebase
+        // uid into its metadata (Storage rules gate reads on this — this
+        // project doesn't have Storage/Firestore cross-service rule calls
+        // enabled, so ownership can't be checked via a Firestore lookup).
+        await withTimeout(
+          updateMetadata(fragmentRef, { customMetadata: { ownerUid: user.uid } }),
+          15000,
+          `claiming fragment ${i}`
+        )
+
+        setClaimStep(`Downloading fragment ${fragNum} of ${myIndexes.length}…`)
+        const bytes = await withTimeout(getBytes(fragmentRef), 15000, `downloading fragment ${i}`)
         downloadBlob(`${file.fileName}-fragment-${i}.bin`, new Blob([bytes]))
+        await sleep(200) // give the browser a beat between auto-triggered downloads
+
         const proof = getProofForIndex(tree, i)
         downloadJson(`${file.fileName}-fragment-${i}-proof.json`, {
           fragmentIndex: i,
@@ -87,8 +126,10 @@ export default function AvailableFiles() {
           merkleRoot: file.merkleRoot,
           proof,
         })
+        await sleep(200)
       }
 
+      setClaimStep('Recording claim…')
       const fileSnap = await getDoc(doc(db, 'files', file.id))
       const current = fileSnap.data()
       const groupOwners = [...current.groupOwners]
@@ -126,6 +167,9 @@ export default function AvailableFiles() {
                 claimed
               </p>
               <ProgressBar value={f.groupsClaimed ?? 0} max={4} />
+              {claimingId === f.id && (
+                <p className="mt-1 text-xs text-text-muted">{claimStep}</p>
+              )}
             </div>
             <Button
               onClick={() => handleStore(f)}

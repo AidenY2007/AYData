@@ -1,13 +1,23 @@
 import { useEffect, useState } from 'react'
+import { keccak256 } from 'ethers'
 import { collection, getDocs, query, where } from 'firebase/firestore'
 import { db } from '../../lib/firebase.js'
-import { buildTreeFromHashes, getProofForIndex, groupForFragmentIndex } from '../../lib/merkle.js'
+import { FRAGMENTS_PER_GROUP } from '../../lib/merkle.js'
 import { getEngineContract, getReadOnlyEngineContract } from '../../lib/contracts.js'
 import { useWallet } from '../../contexts/walletContext.jsx'
 import Card from '../../components/ui/Card.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
+
+function readAsText(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(reader.result)
+    reader.onerror = () => reject(reader.error)
+    reader.readAsText(file)
+  })
+}
 
 export default function SubmitProof() {
   const { address, getSigner } = useWallet()
@@ -16,21 +26,24 @@ export default function SubmitProof() {
   const [eligibleFiles, setEligibleFiles] = useState([])
   const [activeTab, setActiveTab] = useState(null)
   const [results, setResults] = useState({})
+  const [selectedFragments, setSelectedFragments] = useState({}) // fileId -> browser File (.bin)
+  const [selectedProofs, setSelectedProofs] = useState({}) // fileId -> browser File (.json)
   const [submittingId, setSubmittingId] = useState(null)
   const [error, setError] = useState(null)
 
-  useEffect(() => {
+  async function load() {
     if (!address) return
-    let cancelled = false
-    async function load() {
+    setError(null)
+    try {
       const engine = getReadOnlyEngineContract()
       const frag = Number(await engine.fragmentToVerify())
       const round = Number(await engine.roundId())
-      if (cancelled) return
       setFragmentToVerify(frag)
       setRoundId(round)
 
-      const myGroup = groupForFragmentIndex(frag)
+      // Every file this node stores is eligible every round — the fragment
+      // slot (0-3) is local to each node's own 4 claimed fragments, not a
+      // global index, so all 4 nodes storing a file are audited together.
       const q = query(
         collection(db, 'files'),
         where('groupOwners', 'array-contains', address),
@@ -39,44 +52,76 @@ export default function SubmitProof() {
       const snap = await getDocs(q)
       const files = snap.docs
         .map((d) => ({ id: d.id, ...d.data() }))
-        .filter((f) => f.groupOwners.indexOf(address) === myGroup)
+        .filter((f) => f.onChainFileId !== null && f.onChainFileId !== undefined)
 
       const submitted = {}
-      for (const f of files) {
-        const wasSubmitted = await engine.submittedThisRound(round, address, f.onChainFileId)
-        const wasCorrect = wasSubmitted
-          ? await engine.verifiedCorrectThisRound(round, address, f.onChainFileId)
-          : null
-        submitted[f.id] = { submitted: wasSubmitted, correct: wasCorrect }
-      }
+      // Batched instead of sequential — a long sequential chain of reads
+      // against a shared/rate-limited RPC is what let one transient
+      // failure silently wipe out the whole list (the bug behind files
+      // appearing to vanish after an admin round change).
+      const entries = await Promise.all(
+        files.map(async (f) => {
+          const wasSubmitted = await engine.submittedThisRound(round, address, f.onChainFileId)
+          const wasCorrect = wasSubmitted
+            ? await engine.verifiedCorrectThisRound(round, address, f.onChainFileId)
+            : null
+          return [f.id, { submitted: wasSubmitted, correct: wasCorrect }]
+        })
+      )
+      for (const [id, result] of entries) submitted[id] = result
 
-      if (!cancelled) {
-        setEligibleFiles(files)
-        setResults(submitted)
-        setActiveTab(files[0]?.id ?? null)
-      }
+      setEligibleFiles(files)
+      setResults(submitted)
+      setActiveTab((prev) => (files.some((f) => f.id === prev) ? prev : (files[0]?.id ?? null)))
+    } catch (err) {
+      setError(`Could not load your files for this round: ${err.message}`)
     }
+  }
+
+  useEffect(() => {
     load()
-    return () => {
-      cancelled = true
-    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [address])
 
+  function globalIndexFor(file) {
+    const group = file.groupOwners.indexOf(address)
+    return group * FRAGMENTS_PER_GROUP + fragmentToVerify
+  }
+
   async function handleSubmit(file) {
+    const uploadedFragment = selectedFragments[file.id]
+    const uploadedProofFile = selectedProofs[file.id]
+    if (!uploadedFragment || !uploadedProofFile) {
+      setError('Select both your fragment file (.bin) and your Merkle proof file (.json).')
+      return
+    }
+
     setError(null)
     setSubmittingId(file.id)
     try {
-      const fragDocs = await getDocs(collection(db, 'files', file.id, 'fragments'))
-      const hashes = new Array(16)
-      fragDocs.forEach((d) => {
-        hashes[Number(d.id)] = d.data().hash
-      })
-      const { tree } = buildTreeFromHashes(hashes)
-      const proof = getProofForIndex(tree, fragmentToVerify)
+      // Hash computed fresh from whatever bytes were actually uploaded —
+      // NOT trusted from Firestore — so verification only succeeds if the
+      // node genuinely still holds the correct fragment data.
+      const uploadedBytes = new Uint8Array(await uploadedFragment.arrayBuffer())
+      const uploadedHash = keccak256(uploadedBytes)
+
+      // The sibling-hash proof comes entirely from the file the node
+      // uploads — a real Merkle proof submission, not something the app
+      // derives on their behalf.
+      let proofJson
+      try {
+        proofJson = JSON.parse(await readAsText(uploadedProofFile))
+      } catch {
+        throw new Error('That proof file is not valid JSON.')
+      }
+      const proof = proofJson.proof
+      if (!Array.isArray(proof) || proof.length === 0 || !proof.every((p) => /^0x[0-9a-fA-F]{64}$/.test(p))) {
+        throw new Error('That proof file does not contain a valid "proof" array of 32-byte hashes.')
+      }
 
       const signer = await getSigner()
       const engine = getEngineContract(signer)
-      const tx = await engine.submitProof(file.onChainFileId, hashes[fragmentToVerify], proof)
+      const tx = await engine.submitProof(file.onChainFileId, uploadedHash, proof)
       const receipt = await tx.wait()
 
       let valid = null
@@ -103,24 +148,37 @@ export default function SubmitProof() {
   if (fragmentToVerify === null) {
     return (
       <Card>
-        <p className="text-sm text-text-muted">Loading current round…</p>
+        {error ? (
+          <>
+            <p className="mb-3 text-sm text-danger">{error}</p>
+            <Button variant="secondary" onClick={load}>
+              Retry
+            </Button>
+          </>
+        ) : (
+          <p className="text-sm text-text-muted">Loading current round…</p>
+        )}
       </Card>
     )
   }
 
   return (
     <Card>
-      <h2 className="mb-1 text-lg font-medium">Submit proof</h2>
+      <div className="mb-1 flex items-center justify-between">
+        <h2 className="text-lg font-medium">Submit proof</h2>
+        <Button variant="ghost" onClick={load}>
+          Refresh
+        </Button>
+      </div>
       <p className="mb-4 text-sm text-text-muted">
-        Round #{roundId} — fragment {fragmentToVerify} is being audited this round.
+        Round #{roundId} — every node's local fragment slot {fragmentToVerify} is being
+        audited this round.
       </p>
 
       {error && <p className="mb-4 text-sm text-danger">{error}</p>}
 
       {eligibleFiles.length === 0 ? (
-        <p className="text-sm text-text-muted">
-          None of your stored files hold fragment {fragmentToVerify} this round.
-        </p>
+        <p className="text-sm text-text-muted">You don't currently store any fully-claimed files.</p>
       ) : (
         <>
           <Tabs
@@ -135,12 +193,19 @@ export default function SubmitProof() {
               return (
                 <div key={f.id} className="mt-6 flex flex-col items-center gap-4 py-6">
                   <div className="text-center">
-                    <p className="text-sm text-text-muted">Fragment index</p>
+                    <p className="text-sm text-text-muted">
+                      Your fragment slot {fragmentToVerify} (global fragment{' '}
+                      {globalIndexFor(f)} of this file)
+                    </p>
                     <p className="text-3xl font-semibold">{fragmentToVerify}</p>
                   </div>
                   <p className="max-w-md text-center text-xs text-text-muted">
-                    Submitting the Merkle proof for this fragment against the file's
-                    on-chain root. The contract verifies it live.
+                    Upload both the fragment-{globalIndexFor(f)}.bin and
+                    fragment-{globalIndexFor(f)}-proof.json files you downloaded when you
+                    claimed this file. The contract recomputes your fragment's hash from
+                    what you upload and verifies it against the on-chain Merkle root using
+                    the sibling hashes from your proof file — it only accepts it if you
+                    actually still have the right data.
                   </p>
 
                   {result?.submitted ? (
@@ -152,9 +217,49 @@ export default function SubmitProof() {
                           : 'Failed verification — will be slashed'}
                     </Badge>
                   ) : (
-                    <Button onClick={() => handleSubmit(f)} disabled={submittingId === f.id}>
-                      {submittingId === f.id ? 'Submitting…' : 'Submit proof'}
-                    </Button>
+                    <>
+                      <label className="flex flex-col gap-1.5 text-left">
+                        <span className="text-xs font-medium text-text-muted">
+                          Fragment file (.bin)
+                        </span>
+                        <input
+                          type="file"
+                          onChange={(e) =>
+                            setSelectedFragments((prev) => ({
+                              ...prev,
+                              [f.id]: e.target.files?.[0] ?? null,
+                            }))
+                          }
+                          className="text-sm text-text-muted file:mr-4 file:rounded-lg file:border-0 file:bg-border file:px-4 file:py-2 file:text-sm file:text-text"
+                        />
+                      </label>
+                      <label className="flex flex-col gap-1.5 text-left">
+                        <span className="text-xs font-medium text-text-muted">
+                          Merkle proof file (.json)
+                        </span>
+                        <input
+                          type="file"
+                          accept="application/json"
+                          onChange={(e) =>
+                            setSelectedProofs((prev) => ({
+                              ...prev,
+                              [f.id]: e.target.files?.[0] ?? null,
+                            }))
+                          }
+                          className="text-sm text-text-muted file:mr-4 file:rounded-lg file:border-0 file:bg-border file:px-4 file:py-2 file:text-sm file:text-text"
+                        />
+                      </label>
+                      <Button
+                        onClick={() => handleSubmit(f)}
+                        disabled={
+                          submittingId === f.id ||
+                          !selectedFragments[f.id] ||
+                          !selectedProofs[f.id]
+                        }
+                      >
+                        {submittingId === f.id ? 'Submitting…' : 'Submit proof'}
+                      </Button>
+                    </>
                   )}
                 </div>
               )

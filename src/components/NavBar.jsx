@@ -33,6 +33,9 @@ export default function NavBar() {
               </Link>
             </>
           )}
+          <Link to="/admin" className="text-text-muted hover:text-text">
+            Admin
+          </Link>
         </nav>
       </div>
     </header>

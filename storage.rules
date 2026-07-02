@@ -11,27 +11,28 @@ service firebase.storage {
     }
 
     // /pending-fragments/{fileId}/fragment-{0..15}.bin
+    //
+    // Ownership is tracked entirely via each object's own customMetadata
+    // (ownerUid), NOT via a Firestore lookup — this project's Storage/
+    // Firestore cross-service rule calls (firestore.get()) are not enabled,
+    // so ownership must be checkable using only Storage's own request/
+    // resource data.
     match /pending-fragments/{fileId}/{fragmentFile} {
-      function fileDoc() {
-        return firestore.get(/databases/(default)/documents/files/$(fileId)).data;
-      }
+      allow read: if isAdmin() || (isSignedIn() && resource.metadata.ownerUid == request.auth.uid);
 
-      function fragmentIndex() {
-        // "fragment-7.bin" -> ["fragment", "7.bin"] -> "7.bin" -> ["7", "bin"] -> "7"
-        return int(fragmentFile.split('-')[1].split('.')[0]);
-      }
-
-      function ownsGroup() {
-        let group = int(fragmentIndex() / 4);
-        return fileDoc().groupOwners[group] == request.auth.uid;
-      }
-
-      allow read: if isAdmin() || (isSignedIn() && ownsGroup());
-      // any signed-in client may create a fragment while uploading their
-      // own file (fileId ownership is enforced by the corresponding
-      // Firestore /files/{fileId} doc's create rule, written in the same flow)
+      // Initial upload (client writes all 16 fragments while creating the
+      // file) — no owner yet.
       allow create: if isSignedIn();
-      allow update, delete: if isAdmin();
+
+      // A node "claims" a fragment by writing its own uid into ownerUid,
+      // exactly once (can't overwrite another node's claim or reclaim).
+      allow update: if isAdmin() || (
+        isSignedIn() &&
+        (resource.metadata == null || resource.metadata.ownerUid == null) &&
+        request.resource.metadata.ownerUid == request.auth.uid
+      );
+
+      allow delete: if isAdmin();
     }
 
     match /{allPaths=**} {

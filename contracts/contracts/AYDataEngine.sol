@@ -10,13 +10,18 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 /// file uploads, node fragment claims, and Merkle-proof verification
 /// rounds. Not intended for production use.
 contract AYDataEngine is Ownable {
-    uint256 public constant SIGNUP_COLLATERAL = 0.02 ether;
-    uint256 public constant CLIENT_FILE_FEE = 2 ether;
+    // Admin-adjustable economic parameters (see setSignupCollateral,
+    // setClientFileFee, setAwardAmount below). Defaults match the values
+    // this contract was deployed with.
+    uint256 public signupCollateral = 0.2 ether;
+    uint256 public clientFileFee = 2 ether;
+    uint256 public awardAmount = 0.1 ether; // AYD units (18 decimals)
+
     uint256 public constant ADMIN_CUT = 0.2 ether;
-    uint256 public constant AWARD_AMOUNT = 0.1 ether; // AYD units (18 decimals)
     uint256 public constant SLASH_AMOUNT = 0.1 ether;
     uint8 public constant FRAGMENTS_PER_FILE = 16;
     uint8 public constant GROUPS_PER_FILE = 4;
+    uint8 public constant FRAGMENTS_PER_GROUP = 4;
 
     IERC20 public immutable aydToken;
     address public admin;
@@ -48,6 +53,12 @@ contract AYDataEngine is Ownable {
     }
     mapping(address => NodeStats) public reliability;
 
+    // Local slot (0 to FRAGMENTS_PER_GROUP-1) within each node's own 4
+    // claimed fragments — NOT a global 0-15 index into the file's 16
+    // fragments. Every node storing a fully-claimed file maps this to
+    // their own global index as (theirGroup * FRAGMENTS_PER_GROUP + this),
+    // so all 4 nodes storing a file are auditable in the same round, each
+    // proving a different global fragment.
     uint8 public fragmentToVerify;
     uint256 public roundId;
 
@@ -65,6 +76,12 @@ contract AYDataEngine is Ownable {
     event RoundVerified(uint256 indexed roundId, uint256 nodesChecked, uint256 filesChecked);
     event Rewarded(address indexed node, uint256 indexed fileId, uint256 amount);
     event Slashed(address indexed node, uint256 indexed fileId, uint256 amount);
+    event ETHWithdrawn(address indexed to, uint256 amount);
+    event AYDWithdrawn(address indexed to, uint256 amount);
+    event TotalGbStoredReset();
+    event SignupCollateralUpdated(uint256 newValue);
+    event ClientFileFeeUpdated(uint256 newValue);
+    event AwardAmountUpdated(uint256 newValue);
 
     constructor(address initialOwner, address tokenAddress) Ownable(initialOwner) {
         admin = initialOwner;
@@ -76,7 +93,7 @@ contract AYDataEngine is Ownable {
     // ---------------------------------------------------------------------
 
     function registerNode() external payable {
-        require(msg.value == SIGNUP_COLLATERAL, "incorrect collateral");
+        require(msg.value == signupCollateral, "incorrect collateral");
         require(!nodes[msg.sender].registered, "already registered");
 
         nodes[msg.sender].registered = true;
@@ -85,9 +102,9 @@ contract AYDataEngine is Ownable {
         // ETH stays in this contract's balance (non-withdrawable escrow).
         // Node is credited the AYD equivalent from the contract's own
         // pre-funded balance as a real ERC20 transfer.
-        require(aydToken.transfer(msg.sender, SIGNUP_COLLATERAL), "AYD transfer failed");
+        require(aydToken.transfer(msg.sender, signupCollateral), "AYD transfer failed");
 
-        emit NodeRegistered(msg.sender, msg.value, SIGNUP_COLLATERAL);
+        emit NodeRegistered(msg.sender, msg.value, signupCollateral);
     }
 
     function isRegisteredNode(address node) external view returns (bool) {
@@ -99,7 +116,7 @@ contract AYDataEngine is Ownable {
     // ---------------------------------------------------------------------
 
     function uploadFile(uint256 sizeBytes, bytes32 merkleRoot) external payable returns (uint256 fileId) {
-        require(msg.value == CLIENT_FILE_FEE, "incorrect file fee");
+        require(msg.value == clientFileFee, "incorrect file fee");
         require(sizeBytes > 0, "size must be > 0");
 
         fileId = fileCount++;
@@ -113,7 +130,7 @@ contract AYDataEngine is Ownable {
 
         (bool sent, ) = payable(admin).call{value: ADMIN_CUT}("");
         require(sent, "admin cut transfer failed");
-        // remaining (CLIENT_FILE_FEE - ADMIN_CUT) stays in this contract's balance
+        // remaining (clientFileFee - ADMIN_CUT) stays in this contract's balance
 
         emit FileUploaded(fileId, msg.sender, sizeBytes, merkleRoot);
     }
@@ -155,10 +172,17 @@ contract AYDataEngine is Ownable {
     // ---------------------------------------------------------------------
 
     function setFragmentToVerify(uint8 fragmentIndex) external onlyOwner {
-        require(fragmentIndex < FRAGMENTS_PER_FILE, "invalid fragment index");
+        require(fragmentIndex < FRAGMENTS_PER_GROUP, "invalid fragment index");
         fragmentToVerify = fragmentIndex;
         roundId += 1;
         emit FragmentToVerifySet(roundId, fragmentIndex);
+    }
+
+    function _groupOf(FileRecord storage f, address node) private view returns (uint8) {
+        for (uint8 g = 0; g < GROUPS_PER_FILE; g++) {
+            if (f.groupOwner[g] == node) return g;
+        }
+        revert("node does not store this file");
     }
 
     function submitProof(
@@ -171,10 +195,10 @@ contract AYDataEngine is Ownable {
         require(f.fullyClaimed, "file not under verification protocol");
         require(!submittedThisRound[roundId][msg.sender][fileId], "already submitted this round");
 
-        uint8 group = fragmentToVerify / GROUPS_PER_FILE;
-        require(f.groupOwner[group] == msg.sender, "not the owner of this fragment group");
+        uint8 group = _groupOf(f, msg.sender);
+        uint8 globalFragmentIndex = group * FRAGMENTS_PER_GROUP + fragmentToVerify;
 
-        bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(fragmentToVerify, fragmentHash))));
+        bytes32 leaf = keccak256(bytes.concat(keccak256(abi.encode(globalFragmentIndex, fragmentHash))));
         bool valid = MerkleProof.verify(proof, f.merkleRoot, leaf);
 
         submittedThisRound[roundId][msg.sender][fileId] = true;
@@ -207,9 +231,9 @@ contract AYDataEngine is Ownable {
                 bool correct = submitted && verifiedCorrectThisRound[roundId][node][fileId];
 
                 if (correct) {
-                    require(aydToken.transfer(node, AWARD_AMOUNT), "reward transfer failed");
+                    require(aydToken.transfer(node, awardAmount), "reward transfer failed");
                     reliability[node].successCount += 1;
-                    emit Rewarded(node, fileId, AWARD_AMOUNT);
+                    emit Rewarded(node, fileId, awardAmount);
                 } else {
                     uint256 balance = aydToken.balanceOf(node);
                     uint256 slashAmount = balance < SLASH_AMOUNT ? balance : SLASH_AMOUNT;
@@ -234,5 +258,52 @@ contract AYDataEngine is Ownable {
     function reliabilityRate(address node) external view returns (uint256 successCount, uint256 totalCount) {
         NodeStats storage s = reliability[node];
         return (s.successCount, s.totalCount);
+    }
+
+    function getAllNodes() external view returns (address[] memory) {
+        return allNodes;
+    }
+
+    // ---------------------------------------------------------------------
+    // Admin controls
+    // ---------------------------------------------------------------------
+
+    /// @notice Sends an arbitrary amount of this contract's own ETH balance
+    /// to any address. Admin-only escape hatch for this educational demo.
+    function withdrawETH(address payable to, uint256 amount) external onlyOwner {
+        require(amount <= address(this).balance, "insufficient contract ETH balance");
+        (bool sent, ) = to.call{value: amount}("");
+        require(sent, "ETH transfer failed");
+        emit ETHWithdrawn(to, amount);
+    }
+
+    /// @notice Sends an arbitrary amount of this contract's own AYD balance
+    /// to any address. Admin-only escape hatch for this educational demo.
+    function withdrawAYD(address to, uint256 amount) external onlyOwner {
+        require(aydToken.transfer(to, amount), "AYD transfer failed");
+        emit AYDWithdrawn(to, amount);
+    }
+
+    function resetTotalGbStored() external onlyOwner {
+        totalGbStoredBytes = 0;
+        emit TotalGbStoredReset();
+    }
+
+    function setSignupCollateral(uint256 newValue) external onlyOwner {
+        require(newValue > 0, "must be > 0");
+        signupCollateral = newValue;
+        emit SignupCollateralUpdated(newValue);
+    }
+
+    function setClientFileFee(uint256 newValue) external onlyOwner {
+        require(newValue >= ADMIN_CUT, "fee must cover the fixed admin cut");
+        clientFileFee = newValue;
+        emit ClientFileFeeUpdated(newValue);
+    }
+
+    function setAwardAmount(uint256 newValue) external onlyOwner {
+        require(newValue > 0, "must be > 0");
+        awardAmount = newValue;
+        emit AwardAmountUpdated(newValue);
     }
 }

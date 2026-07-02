@@ -19,6 +19,7 @@ dist-ssr
 contracts/.env
 contracts/artifacts
 contracts/cache
+.firebase
 
 # Editor directories and files
 .vscode/*

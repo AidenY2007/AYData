@@ -9,6 +9,19 @@ import Card from '../../components/ui/Card.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 
+function withTimeout(promise, ms, label) {
+  return Promise.race([
+    promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(new Error(`Timed out after ${ms / 1000}s: ${label}`)), ms)
+    ),
+  ])
+}
+
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms))
+}
+
 export default function MyFiles() {
   const { address } = useWallet()
   const [files, setFiles] = useState([])
@@ -45,8 +58,17 @@ export default function MyFiles() {
       const { tree } = buildTreeFromHashes(hashes)
 
       for (const i of fragmentIndexesForGroup(groupIndex)) {
-        const bytes = await getBytes(ref(storage, paths[i]))
+        if (!paths[i] || !hashes[i]) {
+          throw new Error(`Missing fragment metadata for index ${i}.`)
+        }
+        const bytes = await withTimeout(
+          getBytes(ref(storage, paths[i])),
+          15000,
+          `downloading fragment ${i}`
+        )
         downloadBlob(`${file.fileName}-fragment-${i}.bin`, new Blob([bytes]))
+        await sleep(200)
+
         const proof = getProofForIndex(tree, i)
         downloadJson(`${file.fileName}-fragment-${i}-proof.json`, {
           fragmentIndex: i,
@@ -54,6 +76,7 @@ export default function MyFiles() {
           merkleRoot: file.merkleRoot,
           proof,
         })
+        await sleep(200)
       }
     } catch (err) {
       setError(

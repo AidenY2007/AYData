@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react'
-import { MaxUint256 } from 'ethers'
+import { formatEther, MaxUint256 } from 'ethers'
 import { doc, updateDoc } from 'firebase/firestore'
 import { db } from '../../lib/firebase.js'
-import { getEngineContract, getTokenContract } from '../../lib/contracts.js'
+import { getBrowserProvider, getEngineContract, getTokenContract } from '../../lib/contracts.js'
 import { useAuth } from '../../contexts/authContext.jsx'
 import { useWallet } from '../../contexts/walletContext.jsx'
 import Button from '../../components/ui/Button.jsx'
@@ -59,7 +59,21 @@ export default function NodePortal() {
     try {
       const signer = await getSigner()
       const engine = getEngineContract(signer)
-      const collateral = await engine.SIGNUP_COLLATERAL()
+      const collateral = await engine.signupCollateral()
+
+      const provider = getBrowserProvider()
+      const balance = await provider.getBalance(address)
+      const GAS_BUFFER = collateral / 2n
+      if (balance < collateral + GAS_BUFFER) {
+        setActionError(
+          `Insufficient balance: registering costs ${formatEther(collateral)} ETH plus gas, ` +
+            `but your wallet only has ${formatEther(balance)} ETH. Add more Sepolia testnet ETH ` +
+            `(e.g. from a faucet) and try again.`
+        )
+        setBusy(false)
+        return
+      }
+
       const tx = await engine.registerNode({ value: collateral })
       await tx.wait()
 

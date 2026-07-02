@@ -6,7 +6,11 @@ import Button from '../../components/ui/Button.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
 import AllFiles from './AllFiles.jsx'
 import NodesOverview from './NodesOverview.jsx'
+import ClientsOverview from './ClientsOverview.jsx'
 import RoundControl from './RoundControl.jsx'
+import ContractEth from './ContractEth.jsx'
+import AydHolders from './AydHolders.jsx'
+import EconomicParams from './EconomicParams.jsx'
 
 export default function AdminPortal() {
   const [status, setStatus] = useState('checking') // checking | authorized | denied
@@ -68,6 +72,10 @@ export default function AdminPortal() {
           { value: 'round', label: 'Verification round' },
           { value: 'files', label: 'All files' },
           { value: 'nodes', label: 'Nodes' },
+          { value: 'clients', label: 'Clients' },
+          { value: 'eth', label: 'Contract ETH' },
+          { value: 'ayd', label: 'AYD Holders' },
+          { value: 'params', label: 'Parameters' },
         ]}
         active={tab}
         onChange={setTab}
@@ -77,6 +85,10 @@ export default function AdminPortal() {
         {tab === 'round' && <RoundControl />}
         {tab === 'files' && <AllFiles />}
         {tab === 'nodes' && <NodesOverview />}
+        {tab === 'clients' && <ClientsOverview />}
+        {tab === 'eth' && <ContractEth />}
+        {tab === 'ayd' && <AydHolders />}
+        {tab === 'params' && <EconomicParams />}
       </div>
     </div>
   )

@@ -1,5 +1,5 @@
 import { StandardMerkleTree } from '@openzeppelin/merkle-tree'
-import { keccak256 } from 'ethers'
+import { AbiCoder, concat, keccak256 } from 'ethers'
 
 export const FRAGMENTS_PER_FILE = 16
 export const GROUPS_PER_FILE = 4
@@ -43,6 +43,36 @@ export function buildFragmentTree(fragments) {
   const fragmentHashes = fragments.map((f) => keccak256(f))
   const { tree, root } = buildTreeFromHashes(fragmentHashes)
   return { fragmentHashes, tree, root }
+}
+
+/**
+ * Computes the leaf hash exactly as AYDataEngine.submitProof does:
+ * keccak256(bytes.concat(keccak256(abi.encode(fragmentIndex, fragmentHash))))
+ */
+export function computeLeaf(fragmentIndex, fragmentHash) {
+  const abi = AbiCoder.defaultAbiCoder()
+  const inner = keccak256(abi.encode(['uint8', 'bytes32'], [fragmentIndex, fragmentHash]))
+  return keccak256(inner)
+}
+
+/**
+ * Walks a Merkle proof from a leaf up to the root using OpenZeppelin's
+ * sorted-pair hashing (the same algorithm MerkleProof.verify runs
+ * on-chain), returning every intermediate combination step for
+ * visualization purposes.
+ */
+export function computeProofPath(leaf, proof) {
+  const steps = []
+  let current = leaf
+  for (const sibling of proof) {
+    const currentIsLeft = BigInt(current) <= BigInt(sibling)
+    const left = currentIsLeft ? current : sibling
+    const right = currentIsLeft ? sibling : current
+    const result = keccak256(concat([left, right]))
+    steps.push({ current, sibling, currentIsLeft, left, right, result })
+    current = result
+  }
+  return { steps, root: current }
 }
 
 export function getProofForIndex(tree, index) {

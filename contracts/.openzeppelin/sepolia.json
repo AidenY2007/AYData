@@ -1,0 +1,363 @@
+{
+  "manifestVersion": "3.2",
+  "proxies": [
+    {
+      "address": "0x4893a79c9Eae61f155eD15B4c8EeC0DFd57715e8",
+      "txHash": "0x36d0f9a06b38ac6197597893e711dbd425fec4b89c52f22229a7683a37aa7ed7",
+      "kind": "uups"
+    }
+  ],
+  "impls": {
+    "af9d056b1e4b0a7f92892a8c500555922e95068cce29161785ebbedfff0407b5": {
+      "address": "0xd40Ea96f25bc40a08A3e9DF482e5AcFbA27c12c2",
+      "txHash": "0x9baf0666a60f44db54ecaf8e69798efa444ad84c8580a3a8f1ea02fc93064c87",
+      "layout": {
+        "solcVersion": "0.8.24",
+        "storage": [
+          {
+            "label": "signupCollateral",
+            "offset": 0,
+            "slot": "0",
+            "type": "t_uint256",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:27"
+          },
+          {
+            "label": "clientFileFee",
+            "offset": 0,
+            "slot": "1",
+            "type": "t_uint256",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:28"
+          },
+          {
+            "label": "awardAmount",
+            "offset": 0,
+            "slot": "2",
+            "type": "t_uint256",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:29"
+          },
+          {
+            "label": "aydToken",
+            "offset": 0,
+            "slot": "3",
+            "type": "t_contract(IERC20)1095",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:37"
+          },
+          {
+            "label": "admin",
+            "offset": 0,
+            "slot": "4",
+            "type": "t_address",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:38"
+          },
+          {
+            "label": "totalGbStoredBytes",
+            "offset": 0,
+            "slot": "5",
+            "type": "t_uint256",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:40"
+          },
+          {
+            "label": "fileCount",
+            "offset": 0,
+            "slot": "6",
+            "type": "t_uint256",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:41"
+          },
+          {
+            "label": "files",
+            "offset": 0,
+            "slot": "7",
+            "type": "t_mapping(t_uint256,t_struct(FileRecord)2965_storage)",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:52"
+          },
+          {
+            "label": "nodes",
+            "offset": 0,
+            "slot": "8",
+            "type": "t_mapping(t_address,t_struct(NodeInfo)2976_storage)",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:58"
+          },
+          {
+            "label": "allNodes",
+            "offset": 0,
+            "slot": "9",
+            "type": "t_array(t_address)dyn_storage",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:59"
+          },
+          {
+            "label": "reliability",
+            "offset": 0,
+            "slot": "10",
+            "type": "t_mapping(t_address,t_struct(NodeStats)2989_storage)",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:65"
+          },
+          {
+            "label": "fragmentToVerify",
+            "offset": 0,
+            "slot": "11",
+            "type": "t_uint8",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:73"
+          },
+          {
+            "label": "roundId",
+            "offset": 0,
+            "slot": "12",
+            "type": "t_uint256",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:74"
+          },
+          {
+            "label": "submittedThisRound",
+            "offset": 0,
+            "slot": "13",
+            "type": "t_mapping(t_uint256,t_mapping(t_address,t_mapping(t_uint256,t_bool)))",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:77"
+          },
+          {
+            "label": "verifiedCorrectThisRound",
+            "offset": 0,
+            "slot": "14",
+            "type": "t_mapping(t_uint256,t_mapping(t_address,t_mapping(t_uint256,t_bool)))",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:79"
+          },
+          {
+            "label": "__gap",
+            "offset": 0,
+            "slot": "15",
+            "type": "t_array(t_uint256)50_storage",
+            "contract": "AYDataEngine",
+            "src": "contracts/AYDataEngine.sol:347"
+          }
+        ],
+        "types": {
+          "t_address": {
+            "label": "address",
+            "numberOfBytes": "20"
+          },
+          "t_bool": {
+            "label": "bool",
+            "numberOfBytes": "1"
+          },
+          "t_struct(InitializableStorage)224_storage": {
+            "label": "struct Initializable.InitializableStorage",
+            "members": [
+              {
+                "label": "_initialized",
+                "type": "t_uint64",
+                "offset": 0,
+                "slot": "0"
+              },
+              {
+                "label": "_initializing",
+                "type": "t_bool",
+                "offset": 8,
+                "slot": "0"
+              }
+            ],
+            "numberOfBytes": "32"
+          },
+          "t_struct(OwnableStorage)13_storage": {
+            "label": "struct OwnableUpgradeable.OwnableStorage",
+            "members": [
+              {
+                "label": "_owner",
+                "type": "t_address",
+                "offset": 0,
+                "slot": "0"
+              }
+            ],
+            "numberOfBytes": "32"
+          },
+          "t_uint64": {
+            "label": "uint64",
+            "numberOfBytes": "8"
+          },
+          "t_array(t_address)4_storage": {
+            "label": "address[4]",
+            "numberOfBytes": "128"
+          },
+          "t_array(t_address)dyn_storage": {
+            "label": "address[]",
+            "numberOfBytes": "32"
+          },
+          "t_array(t_uint256)50_storage": {
+            "label": "uint256[50]",
+            "numberOfBytes": "1600"
+          },
+          "t_array(t_uint256)dyn_storage": {
+            "label": "uint256[]",
+            "numberOfBytes": "32"
+          },
+          "t_bytes32": {
+            "label": "bytes32",
+            "numberOfBytes": "32"
+          },
+          "t_contract(IERC20)1095": {
+            "label": "contract IERC20",
+            "numberOfBytes": "20"
+          },
+          "t_mapping(t_address,t_mapping(t_uint256,t_bool))": {
+            "label": "mapping(address => mapping(uint256 => bool))",
+            "numberOfBytes": "32"
+          },
+          "t_mapping(t_address,t_struct(NodeInfo)2976_storage)": {
+            "label": "mapping(address => struct AYDataEngine.NodeInfo)",
+            "numberOfBytes": "32"
+          },
+          "t_mapping(t_address,t_struct(NodeStats)2989_storage)": {
+            "label": "mapping(address => struct AYDataEngine.NodeStats)",
+            "numberOfBytes": "32"
+          },
+          "t_mapping(t_uint256,t_bool)": {
+            "label": "mapping(uint256 => bool)",
+            "numberOfBytes": "32"
+          },
+          "t_mapping(t_uint256,t_mapping(t_address,t_mapping(t_uint256,t_bool)))": {
+            "label": "mapping(uint256 => mapping(address => mapping(uint256 => bool)))",
+            "numberOfBytes": "32"
+          },
+          "t_mapping(t_uint256,t_struct(FileRecord)2965_storage)": {
+            "label": "mapping(uint256 => struct AYDataEngine.FileRecord)",
+            "numberOfBytes": "32"
+          },
+          "t_struct(FileRecord)2965_storage": {
+            "label": "struct AYDataEngine.FileRecord",
+            "members": [
+              {
+                "label": "client",
+                "type": "t_address",
+                "offset": 0,
+                "slot": "0"
+              },
+              {
+                "label": "sizeBytes",
+                "type": "t_uint256",
+                "offset": 0,
+                "slot": "1"
+              },
+              {
+                "label": "merkleRoot",
+                "type": "t_bytes32",
+                "offset": 0,
+                "slot": "2"
+              },
+              {
+                "label": "groupOwner",
+                "type": "t_array(t_address)4_storage",
+                "offset": 0,
+                "slot": "3"
+              },
+              {
+                "label": "groupsClaimed",
+                "type": "t_uint8",
+                "offset": 0,
+                "slot": "7"
+              },
+              {
+                "label": "fullyClaimed",
+                "type": "t_bool",
+                "offset": 1,
+                "slot": "7"
+              },
+              {
+                "label": "exists",
+                "type": "t_bool",
+                "offset": 2,
+                "slot": "7"
+              }
+            ],
+            "numberOfBytes": "256"
+          },
+          "t_struct(NodeInfo)2976_storage": {
+            "label": "struct AYDataEngine.NodeInfo",
+            "members": [
+              {
+                "label": "registered",
+                "type": "t_bool",
+                "offset": 0,
+                "slot": "0"
+              },
+              {
+                "label": "fileIds",
+                "type": "t_array(t_uint256)dyn_storage",
+                "offset": 0,
+                "slot": "1"
+              }
+            ],
+            "numberOfBytes": "64"
+          },
+          "t_struct(NodeStats)2989_storage": {
+            "label": "struct AYDataEngine.NodeStats",
+            "members": [
+              {
+                "label": "successCount",
+                "type": "t_uint256",
+                "offset": 0,
+                "slot": "0"
+              },
+              {
+                "label": "totalCount",
+                "type": "t_uint256",
+                "offset": 0,
+                "slot": "1"
+              }
+            ],
+            "numberOfBytes": "64"
+          },
+          "t_uint256": {
+            "label": "uint256",
+            "numberOfBytes": "32"
+          },
+          "t_uint8": {
+            "label": "uint8",
+            "numberOfBytes": "1"
+          }
+        },
+        "namespaces": {
+          "erc7201:openzeppelin.storage.Ownable": [
+            {
+              "contract": "OwnableUpgradeable",
+              "label": "_owner",
+              "type": "t_address",
+              "src": "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol:24",
+              "offset": 0,
+              "slot": "0"
+            }
+          ],
+          "erc7201:openzeppelin.storage.Initializable": [
+            {
+              "contract": "Initializable",
+              "label": "_initialized",
+              "type": "t_uint64",
+              "src": "@openzeppelin/contracts/proxy/utils/Initializable.sol:69",
+              "offset": 0,
+              "slot": "0"
+            },
+            {
+              "contract": "Initializable",
+              "label": "_initializing",
+              "type": "t_bool",
+              "src": "@openzeppelin/contracts/proxy/utils/Initializable.sol:73",
+              "offset": 8,
+              "slot": "0"
+            }
+          ]
+        }
+      }
+    }
+  }
+}

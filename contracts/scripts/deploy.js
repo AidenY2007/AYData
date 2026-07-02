@@ -1,6 +1,6 @@
 const fs = require("fs");
 const path = require("path");
-const { ethers, network } = require("hardhat");
+const { ethers, network, upgrades } = require("hardhat");
 
 async function main() {
   const [deployer] = await ethers.getSigners();
@@ -9,9 +9,9 @@ async function main() {
   console.log("Deploying with:", deployer.address);
   console.log("Admin / payout address:", adminAddress);
 
-  // AYDToken mints its fixed 100 AYD supply to `deployer` first (the engine
+  // AYDToken mints its fixed 100 AYD supply to `deployer` first (the proxy
   // address doesn't exist yet), then we transfer the full supply into the
-  // engine's own balance once it's deployed, per the locked design where
+  // proxy's own balance once it's deployed, per the locked design where
   // the engine self-custodies the distributable AYD pool.
   const Token = await ethers.getContractFactory("AYDToken");
   const token = await Token.deploy(deployer.address);
@@ -19,16 +19,25 @@ async function main() {
   const tokenAddress = await token.getAddress();
   console.log("AYDToken deployed:", tokenAddress);
 
+  // AYDataEngine is deployed behind a UUPS proxy (ERC1967Proxy). All
+  // contract state lives in the PROXY's storage; `deployProxy` deploys the
+  // implementation contract, deploys the proxy, and calls initialize() in
+  // one step. Future logic changes go through scripts/upgrade.js, which
+  // points this same proxy at a new implementation without losing state.
   const Engine = await ethers.getContractFactory("AYDataEngine");
-  const engine = await Engine.deploy(adminAddress, tokenAddress);
+  const engine = await upgrades.deployProxy(Engine, [adminAddress, tokenAddress], {
+    kind: "uups",
+  });
   await engine.waitForDeployment();
-  const engineAddress = await engine.getAddress();
-  console.log("AYDataEngine deployed:", engineAddress);
+  const proxyAddress = await engine.getAddress();
+  const implementationAddress = await upgrades.erc1967.getImplementationAddress(proxyAddress);
+  console.log("AYDataEngine proxy deployed:", proxyAddress);
+  console.log("AYDataEngine implementation deployed:", implementationAddress);
 
   const totalSupply = await token.totalSupply();
-  const tx = await token.transfer(engineAddress, totalSupply);
+  const tx = await token.transfer(proxyAddress, totalSupply);
   await tx.wait();
-  console.log(`Transferred ${ethers.formatEther(totalSupply)} AYD to AYDataEngine`);
+  console.log(`Transferred ${ethers.formatEther(totalSupply)} AYD to AYDataEngine proxy`);
 
   const artifactsDir = path.join(__dirname, "..", "artifacts", "contracts");
   const tokenArtifact = JSON.parse(
@@ -44,7 +53,14 @@ async function main() {
     network: network.name,
     chainId,
     AYDToken: { address: tokenAddress, abi: tokenArtifact.abi },
-    AYDataEngine: { address: engineAddress, abi: engineArtifact.abi },
+    // `address` is the PROXY — this is what the frontend should always
+    // call. `implementationAddress` is recorded for reference only and
+    // changes on every upgrade; never call it directly.
+    AYDataEngine: {
+      address: proxyAddress,
+      implementationAddress,
+      abi: engineArtifact.abi,
+    },
   };
 
   const outPath = path.join(__dirname, "..", "..", "src", "lib", "contractInfo.json");

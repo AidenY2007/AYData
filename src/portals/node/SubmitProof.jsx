@@ -9,6 +9,7 @@ import Card from '../../components/ui/Card.jsx'
 import Button from '../../components/ui/Button.jsx'
 import Badge from '../../components/ui/Badge.jsx'
 import Tabs from '../../components/ui/Tabs.jsx'
+import MerkleProofVisualization from './MerkleProofVisualization.jsx'
 
 function readAsText(file) {
   return new Promise((resolve, reject) => {
@@ -28,6 +29,7 @@ export default function SubmitProof() {
   const [results, setResults] = useState({})
   const [selectedFragments, setSelectedFragments] = useState({}) // fileId -> browser File (.bin)
   const [selectedProofs, setSelectedProofs] = useState({}) // fileId -> browser File (.json)
+  const [visualData, setVisualData] = useState({}) // fileId -> { fragmentHash, globalFragmentIndex, proof, merkleRoot }
   const [submittingId, setSubmittingId] = useState(null)
   const [error, setError] = useState(null)
 
@@ -119,6 +121,8 @@ export default function SubmitProof() {
         throw new Error('That proof file does not contain a valid "proof" array of 32-byte hashes.')
       }
 
+      const globalIndex = globalIndexFor(file)
+
       const signer = await getSigner()
       const engine = getEngineContract(signer)
       const tx = await engine.submitProof(file.onChainFileId, uploadedHash, proof)
@@ -135,6 +139,18 @@ export default function SubmitProof() {
         } catch {
           // ignore
         }
+      }
+
+      if (valid) {
+        setVisualData((prev) => ({
+          ...prev,
+          [file.id]: {
+            fragmentHash: uploadedHash,
+            globalFragmentIndex: globalIndex,
+            proof,
+            merkleRoot: file.merkleRoot,
+          },
+        }))
       }
 
       setResults((prev) => ({ ...prev, [file.id]: { submitted: true, correct: valid } }))
@@ -209,13 +225,18 @@ export default function SubmitProof() {
                   </p>
 
                   {result?.submitted ? (
-                    <Badge tone={result.correct ? 'success' : 'danger'}>
-                      {result.correct === null
-                        ? 'Submitted'
-                        : result.correct
-                          ? 'Verified — awarded on next admin sweep'
-                          : 'Failed verification — will be slashed'}
-                    </Badge>
+                    <>
+                      {result.correct && visualData[f.id] && (
+                        <MerkleProofVisualization {...visualData[f.id]} />
+                      )}
+                      <Badge tone={result.correct ? 'success' : 'danger'}>
+                        {result.correct === null
+                          ? 'Submitted'
+                          : result.correct
+                            ? 'Verified — awarded on next admin sweep'
+                            : 'Failed verification — will be slashed'}
+                      </Badge>
+                    </>
                   ) : (
                     <>
                       <label className="flex flex-col gap-1.5 text-left">

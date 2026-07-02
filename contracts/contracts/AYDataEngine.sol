@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 pragma solidity ^0.8.24;
 
-import "@openzeppelin/contracts/access/Ownable.sol";
+import "@openzeppelin/contracts-upgradeable/proxy/utils/Initializable.sol";
+import "@openzeppelin/contracts-upgradeable/access/OwnableUpgradeable.sol";
+import "@openzeppelin/contracts-upgradeable/proxy/utils/UUPSUpgradeable.sol";
+import "@openzeppelin/contracts/proxy/ERC1967/ERC1967Utils.sol";
 import "@openzeppelin/contracts/utils/cryptography/MerkleProof.sol";
 import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 
@@ -9,13 +12,21 @@ import "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 /// @notice Educational decentralized-storage demo engine. Tracks client
 /// file uploads, node fragment claims, and Merkle-proof verification
 /// rounds. Not intended for production use.
-contract AYDataEngine is Ownable {
+///
+/// Deployed behind a UUPS proxy (ERC1967Proxy) — all state (files, nodes,
+/// balances-of-record, round data) lives in the PROXY's storage, so the
+/// admin can upgrade the logic (this implementation contract) without
+/// losing any existing state. See contracts/scripts/deployProxy.js and
+/// contracts/scripts/upgrade.js.
+contract AYDataEngine is Initializable, OwnableUpgradeable, UUPSUpgradeable {
     // Admin-adjustable economic parameters (see setSignupCollateral,
-    // setClientFileFee, setAwardAmount below). Defaults match the values
-    // this contract was deployed with.
-    uint256 public signupCollateral = 0.2 ether;
-    uint256 public clientFileFee = 2 ether;
-    uint256 public awardAmount = 0.1 ether; // AYD units (18 decimals)
+    // setClientFileFee, setAwardAmount below). Defaults are set in
+    // initialize() below, NOT via inline field initializers — inline
+    // initializers only run in a constructor, which never executes against
+    // a proxy's storage, so they'd silently leave these at zero.
+    uint256 public signupCollateral;
+    uint256 public clientFileFee;
+    uint256 public awardAmount; // AYD units (18 decimals)
 
     uint256 public constant ADMIN_CUT = 0.2 ether;
     uint256 public constant SLASH_AMOUNT = 0.1 ether;
@@ -23,7 +34,7 @@ contract AYDataEngine is Ownable {
     uint8 public constant GROUPS_PER_FILE = 4;
     uint8 public constant FRAGMENTS_PER_GROUP = 4;
 
-    IERC20 public immutable aydToken;
+    IERC20 public aydToken;
     address public admin;
 
     uint256 public totalGbStoredBytes;
@@ -83,10 +94,27 @@ contract AYDataEngine is Ownable {
     event ClientFileFeeUpdated(uint256 newValue);
     event AwardAmountUpdated(uint256 newValue);
 
-    constructor(address initialOwner, address tokenAddress) Ownable(initialOwner) {
+    /// @custom:oz-upgrades-unsafe-allow constructor
+    constructor() {
+        // Prevents the implementation contract itself (as opposed to any
+        // proxy pointing at it) from ever being initialized/used directly.
+        _disableInitializers();
+    }
+
+    function initialize(address initialOwner, address tokenAddress) public initializer {
+        __Ownable_init(initialOwner);
+
         admin = initialOwner;
         aydToken = IERC20(tokenAddress);
+
+        signupCollateral = 0.2 ether;
+        clientFileFee = 2 ether;
+        awardAmount = 0.1 ether;
     }
+
+    /// @dev Required by UUPSUpgradeable — restricts who can point this
+    /// proxy at a new implementation contract.
+    function _authorizeUpgrade(address newImplementation) internal override onlyOwner {}
 
     // ---------------------------------------------------------------------
     // Node signup
@@ -306,4 +334,15 @@ contract AYDataEngine is Ownable {
         awardAmount = newValue;
         emit AwardAmountUpdated(newValue);
     }
+
+    /// @notice Reports the currently running implementation contract's
+    /// address (i.e. the logic this proxy is delegating to right now).
+    function implementationVersion() external view returns (address) {
+        return ERC1967Utils.getImplementation();
+    }
+
+    // Reserved storage slots for future upgrades — lets new state variables
+    // be appended in a later implementation without shifting the storage
+    // layout of existing variables above.
+    uint256[50] private __gap;
 }

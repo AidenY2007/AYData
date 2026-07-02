@@ -1,5 +1,5 @@
 const { expect } = require("chai");
-const { ethers } = require("hardhat");
+const { ethers, upgrades } = require("hardhat");
 const { buildFragmentTree, getProofForIndex } = require("./helpers/merkle");
 
 const SIGNUP_COLLATERAL = ethers.parseEther("0.2");
@@ -14,13 +14,19 @@ async function deployFixture() {
   const Token = await ethers.getContractFactory("AYDToken");
   const token = await Token.deploy(admin.address);
 
+  // Deployed behind a UUPS proxy — all contract state lives in the proxy's
+  // storage. `engine` here is an ethers Contract pointed at the PROXY
+  // address, which is what every test interacts with.
   const Engine = await ethers.getContractFactory("AYDataEngine");
-  const engine = await Engine.deploy(admin.address, await token.getAddress());
+  const engine = await upgrades.deployProxy(Engine, [admin.address, await token.getAddress()], {
+    kind: "uups",
+  });
+  await engine.waitForDeployment();
 
-  // fund the engine with the full fixed AYD supply, per locked design
+  // fund the engine (proxy) with the full fixed AYD supply, per locked design
   await token.connect(admin).transfer(await engine.getAddress(), ethers.parseEther("100"));
 
-  return { admin, client, node1, node2, node3, node4, stranger, token, engine };
+  return { admin, client, node1, node2, node3, node4, stranger, token, engine, Engine };
 }
 
 async function registerNode(engine, signer) {
@@ -444,6 +450,74 @@ describe("AYDataEngine", function () {
     it("setAwardAmount reverts for zero", async function () {
       const { engine, admin } = await deployFixture();
       await expect(engine.connect(admin).setAwardAmount(0)).to.be.revertedWith("must be > 0");
+    });
+  });
+
+  describe("upgradeability (UUPS proxy)", function () {
+    it("preserves all existing state across an upgrade", async function () {
+      const { engine, admin, client, node1, Engine } = await deployFixture();
+
+      // build up some real state before upgrading
+      const merkleRoot = ethers.keccak256(ethers.toUtf8Bytes("root"));
+      await engine.connect(client).uploadFile(12345, merkleRoot, { value: CLIENT_FILE_FEE });
+      await registerNode(engine, node1);
+      await engine.connect(node1).claimGroup(0);
+
+      const proxyAddress = await engine.getAddress();
+      const fileBefore = await engine.files(0);
+      const nodeFilesBefore = await engine.getNodeFiles(node1.address);
+      const gbBefore = await engine.totalGbStoredBytes();
+
+      const upgraded = await upgrades.upgradeProxy(proxyAddress, Engine);
+      await upgraded.waitForDeployment();
+
+      expect(await upgraded.getAddress()).to.equal(proxyAddress);
+      const fileAfter = await upgraded.files(0);
+      expect(fileAfter.client).to.equal(fileBefore.client);
+      expect(fileAfter.merkleRoot).to.equal(fileBefore.merkleRoot);
+      expect(fileAfter.sizeBytes).to.equal(fileBefore.sizeBytes);
+      expect(await upgraded.getNodeFiles(node1.address)).to.deep.equal(nodeFilesBefore);
+      expect(await upgraded.totalGbStoredBytes()).to.equal(gbBefore);
+      expect(await upgraded.isRegisteredNode(node1.address)).to.equal(true);
+      expect(await upgraded.owner()).to.equal(admin.address);
+    });
+
+    it("rejects an upgrade attempt from a non-owner", async function () {
+      const { engine, Engine, stranger } = await deployFixture();
+      const proxyAddress = await engine.getAddress();
+
+      // Deploy a new implementation directly (bypassing the plugin's
+      // convenience wrapper, which always signs as the default account) so
+      // we can attempt the upgrade call itself as a non-owner.
+      const newImpl = await Engine.deploy();
+      await newImpl.waitForDeployment();
+
+      await expect(
+        engine.connect(stranger).upgradeToAndCall(await newImpl.getAddress(), "0x")
+      ).to.be.reverted;
+    });
+
+    it("cannot be initialized a second time", async function () {
+      const { engine, admin, token } = await deployFixture();
+      await expect(
+        engine.connect(admin).initialize(admin.address, await token.getAddress())
+      ).to.be.revertedWithCustomError(engine, "InvalidInitialization");
+    });
+
+    it("the bare implementation contract cannot be initialized directly", async function () {
+      const { Engine, admin, token } = await deployFixture();
+      const impl = await Engine.deploy();
+      await impl.waitForDeployment();
+      await expect(
+        impl.initialize(admin.address, await token.getAddress())
+      ).to.be.revertedWithCustomError(impl, "InvalidInitialization");
+    });
+
+    it("implementationVersion reports the current implementation address", async function () {
+      const { engine } = await deployFixture();
+      const proxyAddress = await engine.getAddress();
+      const expected = await upgrades.erc1967.getImplementationAddress(proxyAddress);
+      expect(await engine.implementationVersion()).to.equal(expected);
     });
   });
 });
